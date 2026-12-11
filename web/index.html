@@ -1,0 +1,361 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="수급 레이더">
+<meta name="theme-color" content="#f5f6f8" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0f1012" media="(prefers-color-scheme: dark)">
+<title>수급 레이더 · 코스피/코스닥 외국인·기관</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f5f6f8; --surface:#ffffff; --line:#e6e8eb; --grid:#eef0f2;
+  --text:#191919; --text2:#666; --text3:#999;
+  --s-foreign:#257de0; --s-inst:#f47230; --s-indiv:#00b894;
+  --up:#e0323a; --down:#1f6fd6; --chip:#eef1f5; --chip-on:#191919; --chip-on-text:#fff;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    color-scheme:dark;
+    --bg:#0f1012; --surface:#191919; --line:#2a2c30; --grid:#26282b;
+    --text:#efefef; --text2:#9c9c9c; --text3:#6f6f6f;
+    --s-foreign:#338ced; --s-inst:#e76624; --s-indiv:#00a888;
+    --up:#ff5a5f; --down:#4c9bff; --chip:#25272b; --chip-on:#efefef; --chip-on-text:#191919;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Pretendard","Malgun Gothic",sans-serif;font-variant-numeric:tabular-nums}
+.wrap{max-width:1280px;margin:0 auto;padding:20px 20px 48px}
+header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+h1{font-size:20px;margin:0;letter-spacing:-.3px}
+.meta{color:var(--text2);font-size:12px;display:flex;gap:12px;align-items:center}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--text3);display:inline-block;margin-right:5px}
+.dot.live{background:#0aac23;box-shadow:0 0 0 3px color-mix(in srgb,#0aac23 25%,transparent)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:16px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+.mkt h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:baseline}
+.idx{font-size:22px;font-weight:700}
+.chg{font-size:13px;font-weight:600}
+.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.tile{border-radius:10px;background:var(--bg);padding:10px 12px}
+.tile .k{font-size:12px;color:var(--text2);display:flex;align-items:center;gap:6px}
+.tile .v{font-size:20px;font-weight:700;margin-top:2px}
+.tile .u{font-size:11px;color:var(--text3);font-weight:400;margin-left:2px}
+.sw{width:10px;height:10px;border-radius:3px;display:inline-block}
+.up{color:var(--up)} .down{color:var(--down)}
+.sec{margin-top:22px}
+.sec-h{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.sec-h h3{margin:0;font-size:16px}
+.sub{font-size:12px;color:var(--text2)}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.chip{border:0;background:var(--chip);color:var(--text);padding:6px 12px;border-radius:999px;font:inherit;font-size:13px;cursor:pointer}
+.chip.on{background:var(--chip-on);color:var(--chip-on-text);font-weight:600}
+.legend{display:flex;gap:14px;font-size:12px;color:var(--text2);margin:4px 0 6px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.chart{position:relative;width:100%}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart .ax{fill:var(--text3);font-size:11px}
+.chart .gl{stroke:var(--grid);stroke-width:1}
+.chart .zero{stroke:var(--text3);stroke-width:1}
+.tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:12px;box-shadow:0 4px 16px rgba(0,0,0,.12);white-space:nowrap;display:none;z-index:5}
+.tip b{display:block;margin-bottom:3px}
+.tip div{display:flex;align-items:center;gap:6px;justify-content:space-between}
+.tip div span:first-child{display:inline-flex;align-items:center;gap:5px;color:var(--text2)}
+.empty{color:var(--text2);font-size:13px;padding:30px 0;text-align:center}
+.ranks{display:grid;grid-template-columns:repeat(2,1fr);gap:14px}
+@media (max-width:1100px){.ranks{grid-template-columns:1fr}}
+.rank{overflow-x:auto;min-width:0}
+.rank h4{margin:0 0 8px;font-size:14px;display:flex;align-items:center;gap:6px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th{font-weight:500;color:var(--text3);font-size:11px;text-align:right;padding:4px 6px;border-bottom:1px solid var(--line)}
+th:nth-child(1),th:nth-child(2){text-align:left}
+td{padding:6px;border-bottom:1px solid var(--grid);text-align:right;white-space:nowrap}
+td.n{color:var(--text3);text-align:left;width:22px}
+td.nm{text-align:left;max-width:150px;overflow:hidden;text-overflow:ellipsis}
+td.nm a{color:var(--text);text-decoration:none;font-weight:600}
+td.nm a:hover{text-decoration:underline}
+td .barc{display:inline-block;width:46px;height:6px;border-radius:3px;background:var(--grid);vertical-align:middle;margin-right:6px;position:relative;overflow:hidden}
+td .barc i{position:absolute;top:0;bottom:0;left:0;border-radius:3px}
+.stk{font-size:11px;color:var(--text3)}
+.note{font-size:12px;color:var(--text2);margin-top:26px;line-height:1.7}
+.loading{padding:24px;text-align:center;color:var(--text2)}
+.prog{height:4px;background:var(--grid);border-radius:2px;margin:10px auto 0;max-width:280px;overflow:hidden}
+.prog i{display:block;height:100%;background:var(--s-foreign)}
+@media (max-width:600px){
+  .wrap{padding:12px max(10px,env(safe-area-inset-left)) 40px}
+  h1{font-size:18px} h1 .sub{display:block;margin-top:2px}
+  .card{padding:12px;border-radius:10px}
+  .grid2{gap:10px}
+  .idx{font-size:20px}
+  .tiles{gap:6px}
+  .tile{padding:8px}
+  .tile .v{font-size:16px}
+  .sec{margin-top:16px}
+  .sec-h{flex-direction:column;align-items:stretch}
+  .sec-h .chips{gap:6px}
+  .chip{padding:7px 12px}
+  .search{width:100%;flex-basis:100%;margin-top:4px;font-size:16px}
+  td:nth-child(6),th:nth-child(6){display:none}
+  .barc{display:none!important}
+  td,th{padding:6px 4px}
+  td.nm{max-width:110px}
+  table{font-size:12.5px}
+}
+.search{border:1px solid var(--line);background:var(--surface);color:var(--text);border-radius:8px;padding:6px 10px;font:inherit;font-size:13px;width:160px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>수급 레이더 <span class="sub" style="font-weight:400">코스피·코스닥 외국인/기관 매매동향</span></h1>
+    <div class="meta"><span><span class="dot" id="liveDot"></span><span id="liveAt">불러오는 중…</span></span><span id="nextIn"></span></div>
+  </header>
+
+  <!-- 시장 전체 실시간 -->
+  <div class="grid2" id="markets"></div>
+
+  <!-- 장중 흐름 -->
+  <div class="sec card">
+    <div class="sec-h">
+      <div><h3>오늘 장중 누적 순매수 흐름</h3><div class="sub" id="intraSub">단위: 억원 · 1분마다 기록 (서버가 켜져 있는 동안 쌓입니다)</div></div>
+      <div class="chips" data-group="intraMkt"><button class="chip on" data-v="KOSPI">코스피</button><button class="chip" data-v="KOSDAQ">코스닥</button></div>
+    </div>
+    <div class="legend"><span><i class="sw" style="background:var(--s-foreign)"></i>외국인</span><span><i class="sw" style="background:var(--s-inst)"></i>기관</span><span><i class="sw" style="background:var(--s-indiv)"></i>개인</span></div>
+    <div class="chart" id="intraChart"></div>
+  </div>
+
+  <!-- 일별 추세 -->
+  <div class="sec card">
+    <div class="sec-h">
+      <div><h3>최근 20거래일 순매수 추세</h3><div class="sub">단위: 억원 · 종목별 확정치 합산 추정 (순매수 수량 × 종가)</div></div>
+      <div class="chips" data-group="dayMkt"><button class="chip on" data-v="KOSPI">코스피</button><button class="chip" data-v="KOSDAQ">코스닥</button></div>
+    </div>
+    <div class="legend"><span><i class="sw" style="background:var(--s-foreign)"></i>외국인</span><span><i class="sw" style="background:var(--s-inst)"></i>기관</span></div>
+    <div class="chart" id="dayChart"></div>
+  </div>
+
+  <!-- 종목 순위 -->
+  <div class="sec">
+    <div class="sec-h">
+      <div><h3>종목별 순매수 · 순매도 상위</h3><div class="sub" id="rankSub">기준일 –</div></div>
+      <div class="chips">
+        <div class="chips" data-group="rankMkt"><button class="chip on" data-v="KOSPI">코스피</button><button class="chip" data-v="KOSDAQ">코스닥</button></div>
+        <span style="width:8px"></span>
+        <div class="chips" data-group="rankDays"><button class="chip on" data-v="1">1일</button><button class="chip" data-v="5">5일</button><button class="chip" data-v="20">20일</button></div>
+        <span style="width:8px"></span>
+        <input class="search" id="search" placeholder="종목 검색">
+      </div>
+    </div>
+    <div id="ranks"><div class="card loading">종목 데이터를 불러오는 중…</div></div>
+  </div>
+
+  <div class="note">
+    · 상단 시장 전체 수치는 장중 실시간(네이버 증권, 약 1분 지연)이며, 종목별 순위는 <b>전 거래일까지의 확정치</b>입니다. 종목별 장중 수급은 무료로 공개되지 않아, 장 마감 후 확정되면 자동으로 갱신됩니다.<br>
+    · 금액은 순매수 수량 × 종가로 계산한 추정치로, 거래소 공식 금액과 약간 다를 수 있습니다. 기관 = 기관계 합산.<br>
+    · 연속 = 해당 주체의 연속 순매수(+)/순매도(−) 일수. 종목명을 누르면 네이버 증권 종목 페이지가 열립니다.<br>
+    · 투자 판단의 참고용이며, 데이터의 정확성을 보장하지 않습니다.
+  </div>
+</div>
+<div class="tip" id="tip"></div>
+
+<script>
+const S = { intraMkt:'KOSPI', dayMkt:'KOSPI', rankMkt:'KOSPI', rankDays:'1', q:'' };
+// 클라우드(GitHub Pages)에서는 data-static="1" → 미리 만들어 둔 JSON 파일을 읽는다
+const STATIC = document.documentElement.dataset.static === '1';
+const LIVE_SEC = STATIC ? 60 : 30;
+let rankData = null, intra = null, nextAt = 0;
+const $ = s => document.querySelector(s);
+const fmt = (v, d=0) => (v>0?'+':'') + Number(v).toLocaleString('ko-KR',{maximumFractionDigits:d, minimumFractionDigits:d});
+const cls = v => v>0?'up':v<0?'down':'';
+const krw = v => Math.round(v).toLocaleString('ko-KR');
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const MK = {KOSPI:'코스피', KOSDAQ:'코스닥'};
+
+document.querySelectorAll('[data-group]').forEach(g => g.addEventListener('click', e => {
+  const b = e.target.closest('.chip'); if(!b) return;
+  g.querySelectorAll('.chip').forEach(x=>x.classList.toggle('on', x===b));
+  S[g.dataset.group] = b.dataset.v;
+  if (g.dataset.group==='intraMkt') drawIntra();
+  else if (g.dataset.group==='dayMkt') drawDay();
+  else loadRank();
+}));
+$('#search').addEventListener('input', e => { S.q = e.target.value.trim(); drawRanks(); });
+
+function staticUrl(url){
+  const u = new URL(url, location.href), q = u.searchParams;
+  if (u.pathname.endsWith('/api/live')) return 'data/live.json';
+  if (u.pathname.endsWith('/api/intraday')) return 'data/intraday.json';
+  if (u.pathname.endsWith('/api/ranking')) { const d = +q.get('days'); return `data/ranking_${q.get('market')}_${d>=20?20:d>=5?5:1}.json`; }
+  return url;
+}
+async function j(url){ if (STATIC) url = staticUrl(url) + '?t=' + Date.now(); const r = await fetch(url, {cache:'no-store'}); const d = await r.json(); d._status = r.status; return d; }
+
+// ---------- 실시간 시장 ----------
+async function loadLive(){
+  try{
+    const d = await j('/api/live');
+    const html = ['KOSPI','KOSDAQ'].map(m => {
+      const x = d.markets[m]; if(!x) return '';
+      const t = (k, v, c) => `<div class="tile"><div class="k"><i class="sw" style="background:var(${c})"></i>${k}</div><div class="v ${cls(v)}">${fmt(v)}<span class="u">억</span></div></div>`;
+      return `<div class="card mkt"><h2><span>${MK[m]}</span><span class="sub">${x.status==='OPEN'?'장중':'장 마감'} · ${(x.tradedAt||'').slice(11,16)}</span></h2>
+        <div><span class="idx">${x.index.toLocaleString('ko-KR',{minimumFractionDigits:2})}</span>
+        <span class="chg ${cls(x.change)}">${x.change>0?'▲':x.change<0?'▼':''} ${Math.abs(x.change).toFixed(2)} (${fmt(x.rate,2)}%)</span></div>
+        <div class="tiles">${t('외국인',x.foreign,'--s-foreign')}${t('기관',x.institution,'--s-inst')}${t('개인',x.individual,'--s-indiv')}</div></div>`;
+    }).join('');
+    $('#markets').innerHTML = html;
+    const open = Object.values(d.markets).some(x=>x.status==='OPEN');
+    $('#liveDot').classList.toggle('live', open);
+    $('#liveAt').textContent = STATIC
+      ? `서버 수집 ${(d.at||'').slice(11,16)}${open?' · 장중 약 5~15분 간격':''}`
+      : (open?'실시간 · ':'') + '갱신 ' + (d.at||'').slice(11,19);
+    if (d.scanProgress && !rankData) showProgress(d.scanProgress);
+  }catch(e){ $('#liveAt').textContent = '' + (STATIC ? '데이터를 불러오지 못했어요 — 잠시 후 새로고침해 주세요' : '서버 연결 실패 — server.py가 실행 중인지 확인하세요'); }
+  await loadIntra();
+  nextAt = Date.now() + LIVE_SEC*1000;
+}
+setInterval(()=>{ const s=Math.max(0,Math.round((nextAt-Date.now())/1000)); $('#nextIn').textContent = s?`${s}초 후 갱신`:''; if(nextAt && Date.now()>=nextAt){ nextAt=0; loadLive(); } }, 1000);
+
+async function loadIntra(){ try{ intra = await j('/api/intraday'); drawIntra(); }catch(e){} }
+
+// ---------- 공통 차트 ----------
+const tip = $('#tip');
+function showTip(ev, html, host){
+  tip.innerHTML = html; tip.style.display='block';
+  const r = tip.getBoundingClientRect(); let x = ev.clientX + 14, y = ev.clientY + 14;
+  if (x + r.width > innerWidth - 8) x = ev.clientX - r.width - 14;
+  if (y + r.height > innerHeight - 8) y = ev.clientY - r.height - 14;
+  tip.style.left = x + scrollX + 'px'; tip.style.top = y + scrollY + 'px';
+}
+const hideTip = () => tip.style.display='none';
+function niceScale(lo, hi, n=5){
+  if (lo===hi){ lo-=1; hi+=1; }
+  const span = hi-lo, raw = span/n, mag = 10**Math.floor(Math.log10(raw));
+  const step = [1,2,2.5,5,10].map(x=>x*mag).find(x=>x>=raw);
+  const a = Math.floor(lo/step)*step, b = Math.ceil(hi/step)*step, ticks=[];
+  for(let v=a; v<=b+1e-9; v+=step) ticks.push(+v.toFixed(6));
+  return {a,b,ticks};
+}
+const tipRow = (c,k,v) => `<div><span><i class="sw" style="background:var(${c})"></i>${k}</span><span class="${cls(v)}">${fmt(v)}억</span></div>`;
+
+// ---------- 장중 라인 ----------
+function drawIntra(){
+  const el = $('#intraChart');
+  const snaps = (intra && intra.snaps) || [];
+  if (snaps.length < 2){ el.innerHTML = `<div class="empty">${STATIC?'장중(09:00~15:30)에 몇 분 간격으로 흐름이 쌓여 여기에 표시됩니다.':'장중(09:00~15:30)에 서버를 켜두면 1분 단위로 흐름이 쌓여 여기에 표시됩니다.'}${snaps.length?' (기록 '+snaps.length+'건)':''}</div>`; return; }
+  const m = S.intraMkt, W = el.clientWidth || 900, H = 260, P = {l:56,r:16,t:10,b:26};
+  const toMin = t => { const [h,mm]=t.split(':').map(Number); return h*60+mm; };
+  const x0 = 9*60, x1 = 15*60+30;
+  const vals = snaps.flatMap(s=>s[m]||[]); const sc = niceScale(Math.min(0,...vals), Math.max(0,...vals));
+  const X = t => P.l + (Math.min(Math.max(toMin(t),x0),x1)-x0)/(x1-x0)*(W-P.l-P.r);
+  const Y = v => P.t + (sc.b - v)/(sc.b-sc.a)*(H-P.t-P.b);
+  let g = '';
+  sc.ticks.forEach(v=>{ g+=`<line class="${v===0?'zero':'gl'}" x1="${P.l}" x2="${W-P.r}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${P.l-8}" y="${Y(v)+4}" text-anchor="end">${krw(v)}</text>`; });
+  (W<520?['09:00','11:00','13:00','15:30']:['09:00','10:00','11:00','12:00','13:00','14:00','15:00','15:30']).forEach(t=>{ g+=`<text class="ax" x="${X(t)}" y="${H-6}" text-anchor="middle">${t}</text>`; });
+  const order = [[0,'--s-indiv','개인'],[2,'--s-inst','기관'],[1,'--s-foreign','외국인']];
+  order.forEach(([i,c])=>{ const d = snaps.filter(s=>s[m]).map((s,k)=>`${k?'L':'M'}${X(s.t).toFixed(1)},${Y(s[m][i]).toFixed(1)}`).join(''); g+=`<path d="${d}" fill="none" stroke="var(${c})" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`; });
+  const last = snaps[snaps.length-1];
+  order.forEach(([i,c])=>{ g+=`<circle cx="${X(last.t)}" cy="${Y(last[m][i])}" r="4" fill="var(${c})" stroke="var(--surface)" stroke-width="2"/>`; });
+  g += `<line id="ixh" class="zero" y1="${P.t}" y2="${H-P.b}" style="display:none;stroke-dasharray:3 3"/><rect x="${P.l}" y="${P.t}" width="${W-P.l-P.r}" height="${H-P.t-P.b}" fill="transparent" id="ihit"/>`;
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${g}</svg>`;
+  const hit = el.querySelector('#ihit'), xh = el.querySelector('#ixh');
+  hit.addEventListener('mousemove', ev=>{
+    const rect = el.querySelector('svg').getBoundingClientRect(); const px = (ev.clientX-rect.left)*(W/rect.width);
+    let best = snaps[0]; snaps.forEach(s=>{ if(Math.abs(X(s.t)-px)<Math.abs(X(best.t)-px)) best=s; });
+    xh.setAttribute('x1',X(best.t)); xh.setAttribute('x2',X(best.t)); xh.style.display='';
+    const v = best[m]; showTip(ev, `<b>${MK[m]} ${best.t}</b>${tipRow('--s-foreign','외국인',v[1])}${tipRow('--s-inst','기관',v[2])}${tipRow('--s-indiv','개인',v[0])}`);
+  });
+  hit.addEventListener('mouseleave', ()=>{ hideTip(); xh.style.display='none'; });
+}
+
+// ---------- 일별 막대 ----------
+let dayCache = {};
+async function drawDay(){
+  const el = $('#dayChart'), m = S.dayMkt;
+  let d = dayCache[m];
+  if (!d){ d = await j(`/api/ranking?market=${m}&days=1&top=5`); if (d.loading){ el.innerHTML='<div class="empty">종목 데이터 수집 중…</div>'; return; } dayCache[m]=d; }
+  const hist = d.history; if(!hist.length){ el.innerHTML='<div class="empty">데이터 없음</div>'; return; }
+  const W = el.clientWidth || 900, H = 260, P = {l:56,r:12,t:10,b:26};
+  const vals = hist.flatMap(h=>[h.foreign,h.institution]); const sc = niceScale(Math.min(0,...vals), Math.max(0,...vals));
+  const Y = v => P.t + (sc.b - v)/(sc.b-sc.a)*(H-P.t-P.b);
+  const band = (W-P.l-P.r)/hist.length, bw = Math.max(3, Math.min(16, band*0.32)), gap = 2;
+  let g='';
+  sc.ticks.forEach(v=>{ g+=`<line class="${v===0?'zero':'gl'}" x1="${P.l}" x2="${W-P.r}" y1="${Y(v)}" y2="${Y(v)}"/><text class="ax" x="${P.l-8}" y="${Y(v)+4}" text-anchor="end">${krw(v)}</text>`; });
+  const bar = (x,v,c) => { const y0=Y(0), y1=Y(v), h=Math.max(1,Math.abs(y1-y0)), r=Math.min(4,bw/2,h);
+    // 기준선 쪽은 각지고, 끝단만 둥글게
+    if (v>=0) return `<path d="M${x},${y0}V${y0-h+r}Q${x},${y0-h} ${x+r},${y0-h}H${x+bw-r}Q${x+bw},${y0-h} ${x+bw},${y0-h+r}V${y0}Z" fill="var(${c})"/>`;
+    return `<path d="M${x},${y0}V${y0+h-r}Q${x},${y0+h} ${x+r},${y0+h}H${x+bw-r}Q${x+bw},${y0+h} ${x+bw},${y0+h-r}V${y0}Z" fill="var(${c})"/>`; };
+  hist.forEach((h,i)=>{
+    const cx = P.l + band*i + band/2;
+    g += bar(cx-bw-gap/2, h.foreign, '--s-foreign') + bar(cx+gap/2, h.institution, '--s-inst');
+    if (i%Math.ceil(hist.length/(W<520?5:10))===0 || i===hist.length-1) g+=`<text class="ax" x="${cx}" y="${H-6}" text-anchor="middle">${h.date.slice(4,6)}/${h.date.slice(6)}</text>`;
+    g += `<rect class="dhit" data-i="${i}" x="${P.l+band*i}" y="${P.t}" width="${band}" height="${H-P.t-P.b}" fill="transparent"/>`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" height="${H}">${g}</svg>`;
+  el.querySelectorAll('.dhit').forEach(r=>{
+    r.addEventListener('mousemove', ev=>{ const h = hist[+r.dataset.i]; r.setAttribute('fill','color-mix(in srgb, var(--text3) 10%, transparent)');
+      showTip(ev, `<b>${MK[m]} ${h.date.slice(0,4)}-${h.date.slice(4,6)}-${h.date.slice(6)}</b>${tipRow('--s-foreign','외국인',h.foreign)}${tipRow('--s-inst','기관',h.institution)}${tipRow('--s-indiv','개인',h.individual)}`); });
+    r.addEventListener('mouseleave', ()=>{ r.setAttribute('fill','transparent'); hideTip(); });
+  });
+}
+
+// ---------- 순위 ----------
+function showProgress(p){
+  if (rankData) return;
+  const pct = p ? Math.round(p.done/p.total*100) : 0;
+  $('#ranks').innerHTML = `<div class="card loading">종목별 수급 데이터를 처음 수집하고 있어요 (${p?p.done+' / '+p.total:'준비 중'})<div class="prog"><i style="width:${pct}%"></i></div><div class="sub" style="margin-top:8px">하루에 한 번만 수집하며 1~2분 걸립니다</div></div>`;
+}
+async function loadRank(){
+  const d = await j(`/api/ranking?market=${S.rankMkt}&days=${S.rankDays}&top=100`);
+  if (d.loading){ showProgress(d.progress); setTimeout(loadRank, 3000); return; }
+  rankData = d;
+  if (!dayCache[d.market]) { dayCache[d.market] = d; }
+  const b = d.bizdate; $('#rankSub').textContent = `기준일 ${b.slice(0,4)}-${b.slice(4,6)}-${b.slice(6)} · ${S.rankDays==='1'?'당일':'최근 '+S.rankDays+'거래일 합계'} · 단위 억원`;
+  drawRanks(); drawDay();
+}
+function table(list, key, c){
+  const q = S.q; let rows = list.map((r,i)=>({...r,_rank:i+1}));
+  if (q) rows = rows.filter(r=>r.name.includes(q)||r.code.includes(q));
+  rows = rows.slice(0, q?100:20);
+  if (!rows.length) return '<div class="empty">해당 종목 없음</div>';
+  const mx = Math.max(...rows.map(r=>Math.abs(r[key]))) || 1;
+  const other = key==='foreign'?'institution':'foreign', stk = key==='foreign'?'fStreak':'oStreak';
+  return `<table><thead><tr><th>#</th><th>종목</th><th>순매수</th><th>${key==='foreign'?'기관':'외국인'}</th><th>연속</th><th>종가</th><th>등락</th></tr></thead><tbody>${rows.map(r=>`
+    <tr><td class="n">${r._rank}</td>
+    <td class="nm"><a href="https://m.stock.naver.com/domestic/stock/${r.code}/total" target="_blank" rel="noopener" title="${r.name} (${r.code})">${r.name}</a></td>
+    <td><span class="barc"><i style="width:${Math.abs(r[key])/mx*100}%;background:var(${c})"></i></span><b class="${cls(r[key])}">${fmt(r[key])}</b></td>
+    <td class="${cls(r[other])}">${fmt(r[other])}</td>
+    <td class="stk">${r[stk]>0?r[stk]+'일↑':r[stk]<0?(-r[stk])+'일↓':'–'}</td>
+    <td>${krw(r.close)}</td><td class="${cls(r.rate)}">${fmt(r.rate,2)}%</td></tr>`).join('')}</tbody></table>`;
+}
+function bothTable(list, title){
+  let rows = list; if (S.q) rows = rows.filter(r=>r.name.includes(S.q)||r.code.includes(S.q));
+  rows = rows.slice(0,20);
+  return `<div class="card rank"><h4>${title}</h4>${!rows.length?'<div class="empty">해당 종목 없음</div>':`<table><thead><tr><th>#</th><th>종목</th><th>합계</th><th>외국인</th><th>기관</th><th>종가</th><th>등락</th></tr></thead><tbody>${rows.map((r,i)=>`
+    <tr><td class="n">${i+1}</td><td class="nm"><a href="https://m.stock.naver.com/domestic/stock/${r.code}/total" target="_blank" rel="noopener">${r.name}</a></td>
+    <td><b class="${cls(r.foreign+r.institution)}">${fmt(r.foreign+r.institution)}</b></td><td class="${cls(r.foreign)}">${fmt(r.foreign)}</td><td class="${cls(r.institution)}">${fmt(r.institution)}</td>
+    <td>${krw(r.close)}</td><td class="${cls(r.rate)}">${fmt(r.rate,2)}%</td></tr>`).join('')}</tbody></table>`}</div>`;
+}
+function drawRanks(){
+  const d = rankData; if(!d) return;
+  const card = (t, c, list, key) => `<div class="card rank"><h4><i class="sw" style="background:var(${c})"></i>${t}</h4>${table(list,key,c)}</div>`;
+  $('#ranks').innerHTML = `<div class="ranks">
+    ${card('외국인 순매수 상위','--s-foreign',d.foreignBuy,'foreign')}
+    ${card('외국인 순매도 상위','--s-foreign',d.foreignSell,'foreign')}
+    ${card('기관 순매수 상위','--s-inst',d.institutionBuy,'institution')}
+    ${card('기관 순매도 상위','--s-inst',d.institutionSell,'institution')}
+    ${bothTable(d.bothBuy,'외국인·기관 동반 순매수 (쌍끌이)')}
+    ${bothTable(d.bothSell,'외국인·기관 동반 순매도')}
+  </div>`;
+}
+
+let rT; addEventListener('resize', ()=>{ clearTimeout(rT); rT=setTimeout(()=>{ drawIntra(); drawDay(); },150); });
+setInterval(()=>{ dayCache={}; loadRank(); }, 10*60*1000); // 10분마다 확정치 갱신 여부 확인
+if (STATIC) $('#intraSub').textContent = '단위: 억원 · 장중 약 5~15분 간격으로 기록';
+loadLive(); loadRank();
+</script>
+</body>
+</html>

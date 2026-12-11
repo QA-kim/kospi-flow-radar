@@ -1,0 +1,59 @@
+# 수급 레이더: 데이터를 모아 GitHub Pages로 자동 배포
+# 시간은 UTC 기준 (한국시간 = UTC + 9)
+name: update
+
+on:
+  schedule:
+    - cron: "*/5 0-6 * * 1-5"    # 평일 09:00~15:59 KST, 5분마다 (GitHub 사정으로 몇 분~십여 분 밀릴 수 있음)
+    - cron: "30 7 * * 1-5"       # 16:30 KST  장 마감 후 확정치 확인
+    - cron: "0 9,11 * * 1-5"     # 18:00, 20:00 KST  확정치 재확인
+    - cron: "0 23 * * 0-4"       # 08:00 KST  장 시작 전
+  workflow_dispatch:
+    inputs:
+      force_scan:
+        description: "전 종목 데이터를 강제로 다시 수집"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write   # 60일 무활동 시 예약 실행이 꺼지는 것을 막기 위해 사용
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - id: pages
+        uses: actions/configure-pages@v5
+
+      - name: 데이터 수집·사이트 생성
+        env:
+          SITE_URL: ${{ steps.pages.outputs.base_url }}
+          FORCE_SCAN: ${{ inputs.force_scan && '1' || '' }}
+          TZ: Asia/Seoul
+        run: python3 build.py
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      - name: 예약 실행 유지 (60일 무활동 자동 중지 방지)
+        if: github.event.schedule == '0 23 * * 0-4'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update.yml/enable" || true
