@@ -121,26 +121,38 @@ def live_loop():
 
 # ---------------------------------------------------------------- 종목별 (일별 확정치)
 def load_listing():
-    """KIND 상장법인목록에서 시장별 종목코드/이름."""
+    """KIND 상장법인목록에서 시장별 종목코드/이름.
+
+    KIND는 해외 서버(GitHub Actions 등) 접속을 막으므로, 실패하면 저장소에 함께 둔
+    stocks.json 을 쓴다. 이 컴퓨터에서 실행할 때마다 stocks.json 이 최신으로 갱신된다.
+    """
     cache = os.path.join(DATA, "listing.json")
+    bundled = os.path.join(BASE, "stocks.json")
     c = load_json(cache, None)
     if c and c.get("date") == now().strftime("%Y%m%d"):
         return c["items"]
     items = []
-    for m, mt in (("KOSPI", "stockMkt"), ("KOSDAQ", "kosdaqMkt")):
-        html = fetch(f"https://kind.krx.co.kr/corpgeneral/corpList.do?method=download&marketType={mt}", "euc-kr", 30)
-        for row in re.findall(r"<tr>(.*?)</tr>", html, re.S):
-            tds = [unescape(re.sub(r"<[^>]+>", "", x)).strip() for x in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
-            if len(tds) >= 3 and re.fullmatch(r"[0-9A-Z]{6}", tds[2]):
-                name = tds[0]
-                if "스팩" in name:
-                    continue
-                items.append({"code": tds[2], "name": name, "market": m})
+    try:
+        for m, mt in (("KOSPI", "stockMkt"), ("KOSDAQ", "kosdaqMkt")):
+            html = fetch(f"https://kind.krx.co.kr/corpgeneral/corpList.do?method=download&marketType={mt}", "euc-kr", 30)
+            for row in re.findall(r"<tr>(.*?)</tr>", html, re.S):
+                tds = [unescape(re.sub(r"<[^>]+>", "", x)).strip() for x in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+                if len(tds) >= 3 and re.fullmatch(r"[0-9A-Z]{6}", tds[2]):
+                    name = tds[0]
+                    if "스팩" in name:
+                        continue
+                    items.append({"code": tds[2], "name": name, "market": m})
+    except Exception as e:
+        print("[listing] KIND 접속 실패 → 저장된 종목 목록 사용:", e)
+        items = []
     if items:
-        save_json(cache, {"date": now().strftime("%Y%m%d"), "items": items})
-    elif c:
+        listing = {"date": now().strftime("%Y%m%d"), "items": items}
+        save_json(cache, listing)
+        save_json(bundled, listing)
+        return items
+    if c:
         return c["items"]
-    return items
+    return load_json(bundled, {"items": []})["items"]
 
 
 def fetch_stock(item):
