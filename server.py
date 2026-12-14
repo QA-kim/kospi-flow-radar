@@ -261,7 +261,7 @@ def build_ranking(market, days, top):
         f_amt = sum(d[1] * d[4] for d in hh) / 1e8
         o_amt = sum(d[2] * d[4] for d in hh) / 1e8
         close = h[0][4]
-        prev = h[days][4] if len(h) > days else (h[-1][4] if len(h) > 1 else close)
+        prev = h[1][4] if len(h) > 1 else close   # 전일 대비 등락 (기간과 무관)
         # 연속 순매수 일수
         def streak(idx):
             n = 0
@@ -297,6 +297,38 @@ def build_ranking(market, days, top):
         "institutionBuy": pick("institution", True), "institutionSell": pick("institution", False),
         "bothBuy": both[:top], "bothSell": both_sell[:top], "history": hist,
     }
+
+
+# ---------------------------------------------------------------- 종목 현재가 (실시간)
+PRICE_TTL = 20
+price_cache = {}   # code -> (가져온 시각, {...})
+CODE_RE = re.compile(r"^[0-9A-Z]{6}$")
+
+
+def fetch_prices(codes):
+    """네이버 실시간 시세를 100종목씩 묶어 조회. 20초 동안은 캐시 사용."""
+    t = time.time()
+    need = [c for c in codes if c not in price_cache or t - price_cache[c][0] > PRICE_TTL]
+    for i in range(0, len(need), 100):
+        chunk = need[i:i + 100]
+        try:
+            d = fetch_json("https://polling.finance.naver.com/api/realtime/domestic/stock/" + ",".join(chunk))
+        except Exception as e:
+            print("[prices] 조회 실패:", e)
+            continue
+        for x in d.get("datas", []):
+            code = x.get("itemCode")
+            if not code:
+                continue
+            sign = -1 if str((x.get("compareToPreviousPrice") or {}).get("code")) in ("4", "5") else 1
+            price_cache[code] = (t, {
+                "price": num(x.get("closePrice")),
+                "change": sign * abs(num(x.get("compareToPreviousClosePrice"))),
+                "rate": sign * abs(num(x.get("fluctuationsRatio"))),
+                "status": x.get("marketStatus"),
+                "at": x.get("localTradedAt"),
+            })
+    return {c: price_cache[c][1] for c in codes if c in price_cache}
 
 
 # ---------------------------------------------------------------- HTTP
@@ -339,6 +371,9 @@ class Handler(SimpleHTTPRequestHandler):
                 if r is None:
                     return self.send_json({"loading": True, "progress": state["scan_progress"]}, 202)
                 return self.send_json(r)
+            if u.path == "/api/prices":
+                codes = [c for c in q.get("codes", "").upper().split(",") if CODE_RE.match(c)][:300]
+                return self.send_json({"at": now().isoformat(timespec="seconds"), "prices": fetch_prices(list(dict.fromkeys(codes)))})
             if u.path == "/api/rescan":
                 if self.client_address[0] != "127.0.0.1":
                     return self.send_json({"error": "이 컴퓨터에서만 실행할 수 있습니다"}, 403)

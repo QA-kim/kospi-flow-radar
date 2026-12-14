@@ -40,6 +40,7 @@ h1{font-size:20px;margin:0;letter-spacing:-.3px}
 .mkt h2{font-size:15px;margin:0 0 2px;display:flex;justify-content:space-between;align-items:baseline}
 .idx{font-size:22px;font-weight:700}
 .chg{font-size:13px;font-weight:600}
+.px.stale{color:var(--text3)}
 .tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
 .tile{border-radius:10px;background:var(--bg);padding:10px 12px}
 .tile .k{font-size:12px;color:var(--text2);display:flex;align-items:center;gap:6px}
@@ -185,7 +186,7 @@ document.querySelectorAll('[data-group]').forEach(g => g.addEventListener('click
   else if (g.dataset.group==='dayMkt') drawDay();
   else loadRank();
 }));
-$('#search').addEventListener('input', e => { S.q = e.target.value.trim(); drawRanks(); });
+let sT; $('#search').addEventListener('input', e => { S.q = e.target.value.trim(); drawRanks(); clearTimeout(sT); sT = setTimeout(loadPrices, 400); });
 
 function staticUrl(url){
   const u = new URL(url, location.href), q = u.searchParams;
@@ -225,6 +226,7 @@ async function loadLive(){
     if (d.scanProgress && !rankData) showProgress(d.scanProgress);
   }catch(e){ $('#liveAt').textContent = '' + (STATIC ? '데이터를 불러오지 못했어요 — 잠시 후 새로고침해 주세요' : '서버 연결 실패 — server.py가 실행 중인지 확인하세요'); }
   await loadIntra();
+  if (rankData) loadPrices();
   nextAt = Date.now() + LIVE_SEC*1000;
 }
 setInterval(()=>{ const s=Math.max(0,Math.round((nextAt-Date.now())/1000)); $('#nextIn').textContent = s?`${s}초 후 갱신`:''; if(nextAt && Date.now()>=nextAt){ nextAt=0; loadLive(); } }, 1000);
@@ -323,8 +325,33 @@ async function loadRank(){
   if (d.loading){ showProgress(d.progress); setTimeout(loadRank, 3000); return; }
   rankData = d;
   if (!dayCache[d.market]) { dayCache[d.market] = d; }
-  const b = d.bizdate; $('#rankSub').textContent = `기준일 ${b.slice(0,4)}-${b.slice(4,6)}-${b.slice(6)} · ${S.rankDays==='1'?'당일':'최근 '+S.rankDays+'거래일 합계'} · 단위 억원`;
-  drawRanks(); drawDay();
+  updRankSub();
+  drawRanks(); drawDay(); loadPrices();
+}
+// ---------- 종목 현재가 (실시간) ----------
+let prices = {}, pricesAt = null;
+function pxCells(r){
+  const p = prices[r.code];
+  if (p) return `<td class="px" data-px="${r.code}">${krw(p.price)}</td><td class="${cls(p.rate)}" data-rt="${r.code}">${fmt(p.rate,2)}%</td>`;
+  return `<td class="px stale" data-px="${r.code}" title="전 거래일 종가">${krw(r.close)}</td><td class="${cls(r.rate)}" data-rt="${r.code}">${fmt(r.rate,2)}%</td>`;
+}
+async function loadPrices(){
+  if (STATIC && !API) return;
+  const codes = [...new Set([...document.querySelectorAll('[data-px]')].map(e=>e.dataset.px))];
+  if (!codes.length) return;
+  try{
+    const d = await j('/api/prices?codes=' + codes.join(','));
+    if (!d.prices) return;
+    Object.assign(prices, d.prices); pricesAt = d.at;
+    document.querySelectorAll('[data-px]').forEach(e=>{ const p = prices[e.dataset.px]; if(!p) return; e.textContent = krw(p.price); e.classList.remove('stale'); e.removeAttribute('title'); });
+    document.querySelectorAll('[data-rt]').forEach(e=>{ const p = prices[e.dataset.rt]; if(!p) return; e.textContent = fmt(p.rate,2)+'%'; e.className = cls(p.rate); });
+    updRankSub();
+  }catch(e){}
+}
+function updRankSub(){
+  const d = rankData; if(!d) return; const b = d.bizdate;
+  $('#rankSub').textContent = `수급 기준일 ${b.slice(0,4)}-${b.slice(4,6)}-${b.slice(6)} · ${S.rankDays==='1'?'당일':'최근 '+S.rankDays+'거래일 합계'} · 단위 억원`
+    + (pricesAt ? ` · 현재가·등락(전일 대비) ${pricesAt.slice(11,16)} 실시간` : ' · 가격은 전 거래일 종가');
 }
 function table(list, key, c){
   const q = S.q; let rows = list.map((r,i)=>({...r,_rank:i+1}));
@@ -333,21 +360,21 @@ function table(list, key, c){
   if (!rows.length) return '<div class="empty">해당 종목 없음</div>';
   const mx = Math.max(...rows.map(r=>Math.abs(r[key]))) || 1;
   const other = key==='foreign'?'institution':'foreign', stk = key==='foreign'?'fStreak':'oStreak';
-  return `<table><thead><tr><th>#</th><th>종목</th><th>순매수</th><th>${key==='foreign'?'기관':'외국인'}</th><th>연속</th><th>종가</th><th>등락</th></tr></thead><tbody>${rows.map(r=>`
+  return `<table><thead><tr><th>#</th><th>종목</th><th>순매수</th><th>${key==='foreign'?'기관':'외국인'}</th><th>연속</th><th>현재가</th><th>등락</th></tr></thead><tbody>${rows.map(r=>`
     <tr><td class="n">${r._rank}</td>
     <td class="nm"><a href="https://m.stock.naver.com/domestic/stock/${r.code}/total" target="_blank" rel="noopener" title="${r.name} (${r.code})">${r.name}</a></td>
     <td><span class="barc"><i style="width:${Math.abs(r[key])/mx*100}%;background:var(${c})"></i></span><b class="${cls(r[key])}">${fmt(r[key])}</b></td>
     <td class="${cls(r[other])}">${fmt(r[other])}</td>
     <td class="stk">${r[stk]>0?r[stk]+'일↑':r[stk]<0?(-r[stk])+'일↓':'–'}</td>
-    <td>${krw(r.close)}</td><td class="${cls(r.rate)}">${fmt(r.rate,2)}%</td></tr>`).join('')}</tbody></table>`;
+    ${pxCells(r)}</tr>`).join('')}</tbody></table>`;
 }
 function bothTable(list, title){
   let rows = list; if (S.q) rows = rows.filter(r=>r.name.includes(S.q)||r.code.includes(S.q));
   rows = rows.slice(0,20);
-  return `<div class="card rank"><h4>${title}</h4>${!rows.length?'<div class="empty">해당 종목 없음</div>':`<table><thead><tr><th>#</th><th>종목</th><th>합계</th><th>외국인</th><th>기관</th><th>종가</th><th>등락</th></tr></thead><tbody>${rows.map((r,i)=>`
+  return `<div class="card rank"><h4>${title}</h4>${!rows.length?'<div class="empty">해당 종목 없음</div>':`<table><thead><tr><th>#</th><th>종목</th><th>합계</th><th>외국인</th><th>기관</th><th>현재가</th><th>등락</th></tr></thead><tbody>${rows.map((r,i)=>`
     <tr><td class="n">${i+1}</td><td class="nm"><a href="https://m.stock.naver.com/domestic/stock/${r.code}/total" target="_blank" rel="noopener">${r.name}</a></td>
     <td><b class="${cls(r.foreign+r.institution)}">${fmt(r.foreign+r.institution)}</b></td><td class="${cls(r.foreign)}">${fmt(r.foreign)}</td><td class="${cls(r.institution)}">${fmt(r.institution)}</td>
-    <td>${krw(r.close)}</td><td class="${cls(r.rate)}">${fmt(r.rate,2)}%</td></tr>`).join('')}</tbody></table>`}</div>`;
+    ${pxCells(r)}</tr>`).join('')}</tbody></table>`}</div>`;
 }
 function drawRanks(){
   const d = rankData; if(!d) return;

@@ -6,8 +6,11 @@
 
 봇 명령
   /start  내 채팅 id 확인 (+ TELEGRAM_CHAT_ID 가 비어 있으면 임시로 알림 등록)
-  /now    지금 요약 바로 받기
+  /now    지금 요약 바로 받기 (비트코인 시세 포함)
+  /btc    비트코인 시세만 받기
   /stop   임시 등록 해제
+
+비트코인 시세: 업비트(원화) 공개 시세 + 바이낸스(달러) 공개 시세, 키 필요 없음
 """
 import json
 import os
@@ -16,7 +19,35 @@ import time
 import urllib.request
 
 API = os.environ.get("TELEGRAM_API", "https://api.telegram.org").rstrip("/")
+UPBIT = os.environ.get("UPBIT_API", "https://api.upbit.com").rstrip("/")
+BINANCE = os.environ.get("BINANCE_API", "https://api.binance.com").rstrip("/")
 INTERVAL_MIN = 5
+
+
+def _get_json(url, timeout=6):
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0", "Accept": "application/json"})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def btc_text():
+    """비트코인 실시간 시세 한 줄. 실패하면 None (요약 전송은 계속)."""
+    parts = []
+    try:
+        u = _get_json(f"{UPBIT}/v1/ticker?markets=KRW-BTC")[0]
+        rate = u["signed_change_rate"] * 100
+        arrow = "▲" if rate > 0 else "▼" if rate < 0 else "-"
+        parts.append(f"<b>{u['trade_price']:,.0f}</b>원  {arrow}{abs(rate):.2f}%")
+    except Exception as e:
+        print("[telegram] 업비트 시세 실패:", e)
+    try:
+        b = _get_json(f"{BINANCE}/api/v3/ticker/24hr?symbol=BTCUSDT")
+        parts.append(f"${float(b['lastPrice']):,.0f} ({float(b['priceChangePercent']):+.2f}%, 24h)")
+    except Exception as e:
+        print("[telegram] 바이낸스 시세 실패:", e)
+    if not parts:
+        return None
+    return "₿ 비트코인 " + "  ·  ".join(parts)
 
 
 class TelegramNotifier:
@@ -79,6 +110,9 @@ class TelegramNotifier:
         )
         if self.prev is not None and not final:
             msg += f"\n<i>괄호: {INTERVAL_MIN}분 전 대비</i>"
+        btc = btc_text()
+        if btc:
+            msg += f"\n\n{btc}"
         return msg
 
     def broadcast(self, final=False):
@@ -126,16 +160,19 @@ class TelegramNotifier:
                         continue
                     if text == "/start":
                         if chat in self.fixed:
-                            self.send(chat, "✅ 이미 알림 대상입니다. 평일 09:05~15:30 5분마다 + 15:40 마감 요약을 보내드려요.\n/now 로 지금 요약을 받을 수 있어요.")
+                            self.send(chat, "✅ 이미 알림 대상입니다. 평일 09:05~15:30 5분마다 + 15:40 마감 요약을 보내드려요.\n/now 지금 요약 · /btc 비트코인 시세")
                         elif not self.fixed:
                             self.dynamic.add(chat)
-                            self.send(chat, f"✅ 알림을 시작합니다 (임시 등록).\n\n내 채팅 id: <code>{chat}</code>\n서버가 재시작돼도 계속 받으려면 Render의 TELEGRAM_CHAT_ID 에 이 값을 넣어 주세요.\n\n/now 지금 요약 · /stop 해제")
+                            self.send(chat, f"✅ 알림을 시작합니다 (임시 등록).\n\n내 채팅 id: <code>{chat}</code>\n서버가 재시작돼도 계속 받으려면 Render의 TELEGRAM_CHAT_ID 에 이 값을 넣어 주세요.\n\n/now 지금 요약 · /btc 비트코인 · /stop 해제")
                         else:
                             self.send(chat, f"내 채팅 id: <code>{chat}</code>\n(이 봇은 등록된 채팅에만 알림을 보냅니다)")
                     elif text == "/now":
                         if chat in self.subscribers:
                             k = self.get_live()["KOSPI"]
                             self.send(chat, self.summary(k))
+                    elif text == "/btc":
+                        if chat in self.subscribers:
+                            self.send(chat, btc_text() or "비트코인 시세를 가져오지 못했어요. 잠시 후 다시 시도해 주세요.")
                     elif text == "/stop":
                         self.dynamic.discard(chat)
                         self.send(chat, "알림을 해제했습니다." if chat not in self.fixed else "TELEGRAM_CHAT_ID 에 등록된 채팅은 Render 설정에서 지워야 해제됩니다.")
