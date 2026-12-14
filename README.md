@@ -30,3 +30,9 @@ python3 server.py
 - `.github/workflows/update.yml` — GitHub Pages 배포
 
 데이터: 네이버 증권(시장·종목 수급), 한국거래소 KIND(상장 종목 목록). 개인 참고용.
+
+## 텔레그램 알림 (5분마다 코스피 수급 요약)
+1. 텔레그램에서 **@BotFather** → `/newbot` → 봇 이름 정하기 → **토큰** 받기
+2. Render → kospi-flow-radar → **Environment** → `TELEGRAM_BOT_TOKEN` 에 토큰 입력 → 저장(자동 재시작)
+3. 만든 봇에게 `/start` → 답장에 나온 **채팅 id**를 `TELEGRAM_CHAT_ID` 에 입력 (재시작돼도 유지)
+- 평일 09:05~15:30 5분마다 + 15:40 마감 요약. `/now` 로 즉시 요약.

@@ -12,3 +12,8 @@ services:
     envVars:
       - key: SEED_URL
         value: https://qa-kim.github.io/kospi-flow-radar
+      # 텔레그램 알림 (Render 대시보드 → Environment 에서 값 입력)
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false

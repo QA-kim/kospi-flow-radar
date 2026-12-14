@@ -365,6 +365,8 @@ def lan_ip():
 def main():
     threading.Thread(target=live_loop, daemon=True).start()
     threading.Thread(target=scan_loop, daemon=True).start()
+    import telegram_bot
+    telegram_bot.start_from_env(poll_live, now)
     # HOST=127.0.0.1 로 실행하면 이 컴퓨터에서만 볼 수 있습니다.
     host = os.environ.get("HOST", "0.0.0.0")
     srv = ThreadingHTTPServer((host, PORT), Handler)

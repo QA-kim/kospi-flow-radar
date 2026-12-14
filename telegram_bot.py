@@ -1,0 +1,158 @@
+"""텔레그램 알림: 평일 장중 5분마다 코스피 외국인·기관·개인 순매수 요약을 보낸다.
+
+환경변수 (Render 대시보드 → Environment 에서 설정)
+  TELEGRAM_BOT_TOKEN  @BotFather 에게 받은 봇 토큰 (없으면 이 기능은 꺼짐)
+  TELEGRAM_CHAT_ID    알림 받을 채팅 id (여러 개면 쉼표로). 봇에게 /start 를 보내면 알려줌
+
+봇 명령
+  /start  내 채팅 id 확인 (+ TELEGRAM_CHAT_ID 가 비어 있으면 임시로 알림 등록)
+  /now    지금 요약 바로 받기
+  /stop   임시 등록 해제
+"""
+import json
+import os
+import threading
+import time
+import urllib.request
+
+API = os.environ.get("TELEGRAM_API", "https://api.telegram.org").rstrip("/")
+INTERVAL_MIN = 5
+
+
+class TelegramNotifier:
+    def __init__(self, token, chat_ids, get_live, now):
+        self.base = f"{API}/bot{token}"
+        self.fixed = {c.strip() for c in chat_ids.split(",") if c.strip()}
+        self.dynamic = set()
+        self.get_live = get_live      # () -> {"KOSPI": {...}, ...}  (최신 값으로 새로 조회)
+        self.now = now                # () -> KST datetime
+        self.prev = None              # 직전에 보낸 수치 (변화량 계산용)
+        self.last_slot = None
+        self.offset = 0
+
+    # ------------------------------------------------------------ Telegram API
+    def call(self, method, payload, timeout=40):
+        req = urllib.request.Request(
+            f"{self.base}/{method}",
+            data=json.dumps(payload).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read().decode())
+
+    def send(self, chat_id, text):
+        try:
+            self.call("sendMessage", {"chat_id": chat_id, "text": text, "parse_mode": "HTML",
+                                      "disable_web_page_preview": True}, 15)
+        except Exception as e:
+            print(f"[telegram] 전송 실패 ({chat_id}):", e)
+
+    @property
+    def subscribers(self):
+        return self.fixed | self.dynamic
+
+    # ------------------------------------------------------------ 메시지
+    def summary(self, k, final=False):
+        n = self.now()
+
+        def line(label, key):
+            v = k[key]
+            s = f"{label} <b>{v:+,.0f}</b>억"
+            if self.prev is not None:
+                d = v - self.prev[key]
+                s += f"  <i>({d:+,.0f})</i>" if d else "  <i>(변동 없음)</i>"
+            return s
+
+        arrow = "▲" if k["change"] > 0 else "▼" if k["change"] < 0 else "-"
+        f, o, i = k["foreign"], k["institution"], k["individual"]
+        buyers = [nm for nm, v in (("외국인", f), ("기관", o), ("개인", i)) if v > 0]
+        sellers = [nm for nm, v in (("외국인", f), ("기관", o), ("개인", i)) if v < 0]
+        verdict = f"매수 {'·'.join(buyers) or '없음'} / 매도 {'·'.join(sellers) or '없음'}"
+        head = "📊 <b>코스피 장 마감 수급</b>" if final else "📊 <b>코스피 수급</b>"
+        msg = (
+            f"{head}  {n:%m/%d %H:%M}\n"
+            f"지수 {k['index']:,.2f}  {arrow}{abs(k['change']):,.2f} ({k['rate']:+.2f}%)\n\n"
+            f"{line('🌏 외국인', 'foreign')}\n"
+            f"{line('🏦 기관　', 'institution')}\n"
+            f"{line('👤 개인　', 'individual')}\n\n"
+            f"{verdict}"
+        )
+        if self.prev is not None and not final:
+            msg += f"\n<i>괄호: {INTERVAL_MIN}분 전 대비</i>"
+        return msg
+
+    def broadcast(self, final=False):
+        if not self.subscribers:
+            return
+        k = self.get_live()["KOSPI"]
+        text = self.summary(k, final)
+        for c in self.subscribers:
+            self.send(c, text)
+        self.prev = {x: k[x] for x in ("foreign", "institution", "individual")}
+
+    # ------------------------------------------------------------ 루프
+    def schedule_loop(self):
+        while True:
+            try:
+                n = self.now()
+                mins = n.hour * 60 + n.minute
+                if n.weekday() < 5:
+                    if 9 * 60 + 5 <= mins <= 15 * 60 + 30 and n.minute % INTERVAL_MIN == 0:
+                        slot = n.strftime("%Y%m%d%H%M")
+                        if slot != self.last_slot:
+                            self.last_slot = slot
+                            self.broadcast()
+                    elif mins == 15 * 60 + 40:          # 장 마감(종가 반영) 후 최종 요약
+                        slot = n.strftime("%Y%m%d") + "close"
+                        if slot != self.last_slot:
+                            self.last_slot = slot
+                            self.broadcast(final=True)
+                            self.prev = None            # 다음 날은 새로 시작
+            except Exception as e:
+                print("[telegram] 요약 오류:", e)
+            time.sleep(15)
+
+    def command_loop(self):
+        while True:
+            try:
+                r = self.call("getUpdates", {"offset": self.offset, "timeout": 30,
+                                             "allowed_updates": ["message"]}, 40)
+                for u in r.get("result", []):
+                    self.offset = u["update_id"] + 1
+                    m = u.get("message") or {}
+                    chat = str((m.get("chat") or {}).get("id", ""))
+                    text = (m.get("text") or "").strip().split("@")[0]
+                    if not chat:
+                        continue
+                    if text == "/start":
+                        if chat in self.fixed:
+                            self.send(chat, "✅ 이미 알림 대상입니다. 평일 09:05~15:30 5분마다 + 15:40 마감 요약을 보내드려요.\n/now 로 지금 요약을 받을 수 있어요.")
+                        elif not self.fixed:
+                            self.dynamic.add(chat)
+                            self.send(chat, f"✅ 알림을 시작합니다 (임시 등록).\n\n내 채팅 id: <code>{chat}</code>\n서버가 재시작돼도 계속 받으려면 Render의 TELEGRAM_CHAT_ID 에 이 값을 넣어 주세요.\n\n/now 지금 요약 · /stop 해제")
+                        else:
+                            self.send(chat, f"내 채팅 id: <code>{chat}</code>\n(이 봇은 등록된 채팅에만 알림을 보냅니다)")
+                    elif text == "/now":
+                        if chat in self.subscribers:
+                            k = self.get_live()["KOSPI"]
+                            self.send(chat, self.summary(k))
+                    elif text == "/stop":
+                        self.dynamic.discard(chat)
+                        self.send(chat, "알림을 해제했습니다." if chat not in self.fixed else "TELEGRAM_CHAT_ID 에 등록된 채팅은 Render 설정에서 지워야 해제됩니다.")
+            except Exception as e:
+                print("[telegram] 명령 수신 오류:", e)
+                time.sleep(5)
+
+    def start(self):
+        threading.Thread(target=self.schedule_loop, daemon=True).start()
+        threading.Thread(target=self.command_loop, daemon=True).start()
+        print(f"[telegram] 알림 켜짐 (등록 채팅 {len(self.fixed)}개)")
+
+
+def start_from_env(get_live, now):
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    if not token:
+        return None
+    t = TelegramNotifier(token, os.environ.get("TELEGRAM_CHAT_ID", ""), get_live, now)
+    t.start()
+    return t
