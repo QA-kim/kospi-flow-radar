@@ -27,7 +27,7 @@ os.makedirs(DATA, exist_ok=True)
 KST = timezone(timedelta(hours=9))
 UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36"
 MARKETS = ("KOSPI", "KOSDAQ")
-LIVE_POLL_SEC = 60          # 장중 시장 수급 스냅샷 간격
+LIVE_POLL_SEC = 30          # 시장 수급 갱신 간격 (장중 기록은 1분에 1건)
 SCAN_CHECK_SEC = 30 * 60    # 새 거래일 확정 데이터 확인 간격
 SCAN_WORKERS = 6
 HISTORY_DAYS = 20
@@ -203,9 +203,30 @@ def run_scan():
     print(f"[scan] 완료: {len(results)}개, 기준일 {bizdate}")
 
 
+def seed_scan():
+    """클라우드에서 서버가 새로 켜졌을 때: GitHub Pages에 저장된 수집본으로 바로 순위를 보여준다.
+    (최신 기준일이 아니면 scan_loop 가 곧바로 다시 수집)"""
+    url = os.environ.get("SEED_URL")
+    if not url:
+        return None
+    try:
+        import gzip
+        req = urllib.request.Request(url.rstrip("/") + "/data/scan.json.gz", headers={"User-Agent": UA})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            raw = r.read()
+        if raw[:2] == b"\x1f\x8b":
+            raw = gzip.decompress(raw)
+        scan = json.loads(raw.decode("utf-8"))
+        print(f"[scan] 저장본 불러옴: 기준일 {scan.get('bizdate')}")
+        return scan
+    except Exception as e:
+        print("[scan] 저장본 없음:", e)
+        return None
+
+
 def scan_loop():
     with lock:
-        state["scan"] = load_json(os.path.join(DATA, "scan.json"), None)
+        state["scan"] = load_json(os.path.join(DATA, "scan.json"), None) or seed_scan()
     while True:
         try:
             cur = state["scan"]["bizdate"] if state["scan"] else None
@@ -291,6 +312,7 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")  # 공개 시세 데이터 (읽기 전용)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -299,6 +321,8 @@ class Handler(SimpleHTTPRequestHandler):
         u = urlparse(self.path)
         q = {k: v[0] for k, v in parse_qs(u.query).items()}
         try:
+            if u.path in ("/healthz", "/api/health"):
+                return self.send_json({"ok": True, "scan": (state["scan"] or {}).get("bizdate"), "live": state["live_at"]})
             if u.path == "/api/live":
                 if not state["live"]:
                     poll_live()

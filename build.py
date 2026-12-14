@@ -99,7 +99,8 @@ def main():
     # 4) 화면
     with open(os.path.join(S.BASE, "web", "index.html"), encoding="utf-8") as f:
         html = f.read()
-    html = html.replace('<html lang="ko">', '<html lang="ko" data-static="1">', 1)
+    api = os.environ.get("API_URL", "")
+    html = html.replace('<html lang="ko">', f'<html lang="ko" data-static="1" data-api="{api}">', 1)
     with open(os.path.join(OUT, "index.html"), "w", encoding="utf-8") as f:
         f.write(html)
     open(os.path.join(OUT, ".nojekyll"), "w").close()

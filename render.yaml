@@ -1,0 +1,14 @@
+# Render 무료 웹 서비스 설정 (Blueprint)
+services:
+  - type: web
+    name: kospi-flow-radar
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: "python3 --version"
+    startCommand: "python3 -u server.py"
+    healthCheckPath: /healthz
+    autoDeploy: true
+    envVars:
+      - key: SEED_URL
+        value: https://qa-kim.github.io/kospi-flow-radar

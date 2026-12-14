@@ -166,7 +166,9 @@ td .barc i{position:absolute;top:0;bottom:0;left:0;border-radius:3px}
 const S = { intraMkt:'KOSPI', dayMkt:'KOSPI', rankMkt:'KOSPI', rankDays:'1', q:'' };
 // 클라우드(GitHub Pages)에서는 data-static="1" → 미리 만들어 둔 JSON 파일을 읽는다
 const STATIC = document.documentElement.dataset.static === '1';
-const LIVE_SEC = STATIC ? 60 : 30;
+// 실시간 서버(Render) 주소 (클라우드 빌드 시 data-api 로 주입). 응답이 없으면 저장본(JSON) 표시
+const API = (document.documentElement.dataset.api || '').replace(/\/$/, '');
+const LIVE_SEC = 30;
 let rankData = null, intra = null, nextAt = 0;
 const $ = s => document.querySelector(s);
 const fmt = (v, d=0) => (v>0?'+':'') + Number(v).toLocaleString('ko-KR',{maximumFractionDigits:d, minimumFractionDigits:d});
@@ -192,7 +194,15 @@ function staticUrl(url){
   if (u.pathname.endsWith('/api/ranking')) { const d = +q.get('days'); return `data/ranking_${q.get('market')}_${d>=20?20:d>=5?5:1}.json`; }
   return url;
 }
-async function j(url){ if (STATIC) url = staticUrl(url) + '?t=' + Date.now(); const r = await fetch(url, {cache:'no-store'}); const d = await r.json(); d._status = r.status; return d; }
+async function j(url){
+  if (STATIC && API) {
+    try {
+      const ctl = new AbortController(); const tm = setTimeout(()=>ctl.abort(), 8000);
+      const r = await fetch(API + url, {cache:'no-store', signal: ctl.signal}); clearTimeout(tm);
+      if (r.status === 200) { const d = await r.json(); d._live = true; return d; }
+    } catch(e) {}
+  }
+  if (STATIC) url = staticUrl(url) + '?t=' + Date.now(); const r = await fetch(url, {cache:'no-store'}); const d = await r.json(); d._status = r.status; return d; }
 
 // ---------- 실시간 시장 ----------
 async function loadLive(){
@@ -209,8 +219,8 @@ async function loadLive(){
     $('#markets').innerHTML = html;
     const open = Object.values(d.markets).some(x=>x.status==='OPEN');
     $('#liveDot').classList.toggle('live', open);
-    $('#liveAt').textContent = STATIC
-      ? `서버 수집 ${(d.at||'').slice(11,16)}${open?' · 장중 약 5~15분 간격':''}`
+    $('#liveAt').textContent = (STATIC && !d._live)
+      ? `서버 수집 ${(d.at||'').slice(11,16)} (실시간 연결 실패 · 저장본 표시)`
       : (open?'실시간 · ':'') + '갱신 ' + (d.at||'').slice(11,19);
     if (d.scanProgress && !rankData) showProgress(d.scanProgress);
   }catch(e){ $('#liveAt').textContent = '' + (STATIC ? '데이터를 불러오지 못했어요 — 잠시 후 새로고침해 주세요' : '서버 연결 실패 — server.py가 실행 중인지 확인하세요'); }
@@ -245,7 +255,7 @@ const tipRow = (c,k,v) => `<div><span><i class="sw" style="background:var(${c})"
 function drawIntra(){
   const el = $('#intraChart');
   const snaps = (intra && intra.snaps) || [];
-  if (snaps.length < 2){ el.innerHTML = `<div class="empty">${STATIC?'장중(09:00~15:30)에 몇 분 간격으로 흐름이 쌓여 여기에 표시됩니다.':'장중(09:00~15:30)에 서버를 켜두면 1분 단위로 흐름이 쌓여 여기에 표시됩니다.'}${snaps.length?' (기록 '+snaps.length+'건)':''}</div>`; return; }
+  if (snaps.length < 2){ el.innerHTML = `<div class="empty">${STATIC?'장중(09:00~15:30)에 1분 간격으로 흐름이 쌓여 여기에 표시됩니다.':'장중(09:00~15:30)에 서버를 켜두면 1분 단위로 흐름이 쌓여 여기에 표시됩니다.'}${snaps.length?' (기록 '+snaps.length+'건)':''}</div>`; return; }
   const m = S.intraMkt, W = el.clientWidth || 900, H = 260, P = {l:56,r:16,t:10,b:26};
   const toMin = t => { const [h,mm]=t.split(':').map(Number); return h*60+mm; };
   const x0 = 9*60, x1 = 15*60+30;
@@ -354,7 +364,7 @@ function drawRanks(){
 
 let rT; addEventListener('resize', ()=>{ clearTimeout(rT); rT=setTimeout(()=>{ drawIntra(); drawDay(); },150); });
 setInterval(()=>{ dayCache={}; loadRank(); }, 10*60*1000); // 10분마다 확정치 갱신 여부 확인
-if (STATIC) $('#intraSub').textContent = '단위: 억원 · 장중 약 5~15분 간격으로 기록';
+if (STATIC) $('#intraSub').textContent = '단위: 억원 · 장중 1분 간격으로 기록';
 loadLive(); loadRank();
 </script>
 </body>
