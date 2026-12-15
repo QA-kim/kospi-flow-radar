@@ -97,8 +97,9 @@ def poll_live():
         state["live_at"] = now().isoformat(timespec="seconds")
     # 장중 스냅샷 기록 (그날 흐름 차트용)
     n = now()
-    if n.weekday() < 5 and (8, 55) <= (n.hour, n.minute) <= (15, 45):
-        bizdate = out["KOSPI"]["bizdate"] or n.strftime("%Y%m%d")
+    # 휴장일이나 네이버가 아직 날짜를 넘기지 않았을 때는 전 거래일 값이 오므로 기록하지 않는다
+    bizdate = out["KOSPI"]["bizdate"]
+    if bizdate == n.strftime("%Y%m%d") and (8, 55) <= (n.hour, n.minute) <= (15, 45):
         path = os.path.join(DATA, f"intraday_{bizdate}.json")
         snaps = load_json(path, [])
         snap = {"t": n.strftime("%H:%M")}
@@ -108,6 +109,21 @@ def poll_live():
             snaps.append(snap)
             save_json(path, snaps)
     return out
+
+
+def seed_intraday():
+    """재시작으로 오늘 장중 기록이 사라졌을 때 GitHub Pages 저장본으로 되살린다 (오늘 것만)."""
+    url, today = os.environ.get("SEED_URL"), now().strftime("%Y%m%d")
+    path = os.path.join(DATA, f"intraday_{today}.json")
+    if not url or os.path.exists(path):
+        return
+    try:
+        d = fetch_json(f"{url.rstrip('/')}/data/intraday.json?t={int(time.time())}")
+        if d.get("date") == today and d.get("snaps"):
+            save_json(path, d["snaps"])
+            print(f"[live] 오늘 장중 기록 {len(d['snaps'])}건 복원")
+    except Exception as e:
+        print("[live] 장중 기록 복원 실패:", e)
 
 
 def live_loop():
@@ -398,6 +414,7 @@ def lan_ip():
 
 
 def main():
+    seed_intraday()
     threading.Thread(target=live_loop, daemon=True).start()
     threading.Thread(target=scan_loop, daemon=True).start()
     import telegram_bot

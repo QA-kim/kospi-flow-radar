@@ -206,13 +206,20 @@ async function j(url){
   if (STATIC) url = staticUrl(url) + '?t=' + Date.now(); const r = await fetch(url, {cache:'no-store'}); const d = await r.json(); d._status = r.status; return d; }
 
 // ---------- 실시간 시장 ----------
+// 어느 날짜의 누적인지 항상 표시 (장 시작 전·휴장일에는 전 거래일 수치가 보이므로)
+function mktWhen(x){
+  const b = x.bizdate||'', md = b ? `${+b.slice(4,6)}/${+b.slice(6)}` : '', t = (x.tradedAt||'').slice(11,16);
+  const today = new Date(Date.now()+9*3600e3).toISOString().slice(0,10).replace(/-/g,'');
+  if (b && b !== today) return `${md} 마감 수치 (오늘 수급 전)`;
+  return `오늘(${md}) 누적 · ${x.status==='OPEN'?'장중':'장 마감'} ${t}`;
+}
 async function loadLive(){
   try{
     const d = await j('/api/live');
     const html = ['KOSPI','KOSDAQ'].map(m => {
       const x = d.markets[m]; if(!x) return '';
       const t = (k, v, c) => `<div class="tile"><div class="k"><i class="sw" style="background:var(${c})"></i>${k}</div><div class="v ${cls(v)}">${fmt(v)}<span class="u">억</span></div></div>`;
-      return `<div class="card mkt"><h2><span>${MK[m]}</span><span class="sub">${x.status==='OPEN'?'장중':'장 마감'} · ${(x.tradedAt||'').slice(11,16)}</span></h2>
+      return `<div class="card mkt"><h2><span>${MK[m]}</span><span class="sub">${mktWhen(x)}</span></h2>
         <div><span class="idx">${x.index.toLocaleString('ko-KR',{minimumFractionDigits:2})}</span>
         <span class="chg ${cls(x.change)}">${x.change>0?'▲':x.change<0?'▼':''} ${Math.abs(x.change).toFixed(2)} (${fmt(x.rate,2)}%)</span></div>
         <div class="tiles">${t('외국인',x.foreign,'--s-foreign')}${t('기관',x.institution,'--s-inst')}${t('개인',x.individual,'--s-indiv')}</div></div>`;
@@ -350,7 +357,7 @@ async function loadPrices(){
 }
 function updRankSub(){
   const d = rankData; if(!d) return; const b = d.bizdate;
-  $('#rankSub').textContent = `수급 기준일 ${b.slice(0,4)}-${b.slice(4,6)}-${b.slice(6)} · ${S.rankDays==='1'?'당일':'최근 '+S.rankDays+'거래일 합계'} · 단위 억원`
+  $('#rankSub').textContent = `수급 기준일 ${b.slice(0,4)}-${b.slice(4,6)}-${b.slice(6)} · ${S.rankDays==='1'?'이 날 하루':'최근 '+S.rankDays+'거래일 합계'} · 단위 억원`
     + (pricesAt ? ` · 현재가·등락(전일 대비) ${pricesAt.slice(11,16)} 실시간` : ' · 가격은 전 거래일 종가');
 }
 function table(list, key, c){

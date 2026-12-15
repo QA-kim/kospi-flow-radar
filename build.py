@@ -64,8 +64,17 @@ def main():
 
     intra = prev("intraday.json") or {}
     snaps = intra.get("snaps", []) if intra.get("date") == bizdate else []
+    # 실시간 서버가 1분마다 쌓은 기록이 더 길면 그것을 저장 (서버 재시작 때 복원용)
+    api = os.environ.get("API_URL", "").rstrip("/")
+    if api:
+        try:
+            d = S.fetch_json(f"{api}/api/intraday?date={bizdate}")
+            if d.get("date") == bizdate and len(d.get("snaps", [])) > len(snaps):
+                snaps = d["snaps"]
+        except Exception as e:
+            print("[intraday] 서버 기록 없음:", e)
     n = S.now()
-    if live and n.weekday() < 5 and (8, 55) <= (n.hour, n.minute) <= (15, 45):
+    if live and bizdate == n.strftime("%Y%m%d") and (8, 55) <= (n.hour, n.minute) <= (15, 45):
         snap = {"t": n.strftime("%H:%M")}
         for m in S.MARKETS:
             x = live[m]

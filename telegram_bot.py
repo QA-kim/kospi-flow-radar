@@ -58,6 +58,7 @@ class TelegramNotifier:
         self.get_live = get_live      # () -> {"KOSPI": {...}, ...}  (최신 값으로 새로 조회)
         self.now = now                # () -> KST datetime
         self.prev = None              # 직전에 보낸 수치 (변화량 계산용)
+        self.prev_day = None          # 그 수치의 거래일 (날이 바뀌면 비교하지 않음)
         self.last_slot = None
         self.offset = 0
 
@@ -85,12 +86,15 @@ class TelegramNotifier:
     # ------------------------------------------------------------ 메시지
     def summary(self, k, final=False):
         n = self.now()
+        day = k.get("bizdate") or n.strftime("%Y%m%d")
+        today = day == n.strftime("%Y%m%d")
+        prev = self.prev if self.prev_day == day else None   # 어제 수치와는 비교하지 않는다
 
         def line(label, key):
             v = k[key]
             s = f"{label} <b>{v:+,.0f}</b>억"
-            if self.prev is not None:
-                d = v - self.prev[key]
+            if prev is not None:
+                d = v - prev[key]
                 s += f"  <i>({d:+,.0f})</i>" if d else "  <i>(변동 없음)</i>"
             return s
 
@@ -102,13 +106,15 @@ class TelegramNotifier:
         head = "📊 <b>코스피 장 마감 수급</b>" if final else "📊 <b>코스피 수급</b>"
         msg = (
             f"{head}  {n:%m/%d %H:%M}\n"
+            + ("<i>오늘 장 시작부터 지금까지 누적 순매수</i>\n" if today
+               else f"<i>아직 오늘 수급이 없어 {day[4:6]}/{day[6:]} 마감 수치입니다</i>\n") +
             f"지수 {k['index']:,.2f}  {arrow}{abs(k['change']):,.2f} ({k['rate']:+.2f}%)\n\n"
             f"{line('🌏 외국인', 'foreign')}\n"
             f"{line('🏦 기관　', 'institution')}\n"
             f"{line('👤 개인　', 'individual')}\n\n"
             f"{verdict}"
         )
-        if self.prev is not None and not final:
+        if prev is not None and not final:
             msg += f"\n<i>괄호: {INTERVAL_MIN}분 전 대비</i>"
         btc = btc_text()
         if btc:
@@ -119,10 +125,13 @@ class TelegramNotifier:
         if not self.subscribers:
             return
         k = self.get_live()["KOSPI"]
+        if k.get("bizdate") != self.now().strftime("%Y%m%d"):
+            return                    # 휴장일: 전 거래일 수치를 오늘 것처럼 보내지 않는다
         text = self.summary(k, final)
         for c in self.subscribers:
             self.send(c, text)
         self.prev = {x: k[x] for x in ("foreign", "institution", "individual")}
+        self.prev_day = k["bizdate"]
 
     # ------------------------------------------------------------ 루프
     def schedule_loop(self):
