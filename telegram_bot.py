@@ -15,11 +15,14 @@
 비트코인 시세: 업비트(원화) 공개 시세 + 바이낸스(달러) 공개 시세, 키 필요 없음
 종목 조회: 네이버 증권. 현재가는 실시간, 종목별 수급은 장 마감 뒤 확정되는 일별 수치
 """
+import difflib
 import html
 import json
 import os
+import re
 import threading
 import time
+import unicodedata
 import urllib.parse
 import urllib.request
 
@@ -64,15 +67,144 @@ def _num(x):
         return 0.0
 
 
-def find_stock(query):
-    """종목명·코드 검색 → (국내 종목 후보, 해외 종목만 찾았는지). 약칭(삼전 등)도 네이버가 찾아준다."""
+# 네이버 검색이 못 찾거나 엉뚱한 종목을 주는 이름: 줄임말, 옛 회사 이름, 한글 표기
+ALIASES = {
+    "005380": "현대자동차 현차 현대자동차그룹",
+    "000270": "기아자동차 기아차",
+    "005930": "삼전 삼성전자주식회사",
+    "000660": "하닉 하이닉스 하이닉스반도체",
+    "373220": "엘지엔솔 LG엔솔 엔솔",
+    "207940": "삼바 삼성바이오",
+    "006400": "삼성에스디아이",
+    "105560": "케이비금융 KB금융지주 케이비금융지주",
+    "015760": "한국전력공사 한전",
+    "033780": "케이티앤지 담배인삼공사",
+    "010950": "에쓰오일 에스오일 SOIL",
+    "036570": "엔씨소프트 엔씨 NC소프트",
+    "329180": "현대중공업 에이치디현대중공업 현중 현대미포 현대미포조선 미포조선",
+    "042660": "대우조선해양 대우조선 한화해양",
+    "047810": "한국항공우주산업 카이 KAI",
+    "012450": "한화에어로 한에어로 한화테크윈",
+    "034020": "두산중공업 두빌 두에빌 두산에너빌",
+    "383220": "에프앤에프 FNF",
+    "005830": "디비손해보험 디비손보 DB손보 동부화재",
+    "003670": "포스코케미칼 포스코케미컬 포퓨엠",
+    "047050": "포스코대우 대우인터내셔널",
+    "035420": "네이버",
+    "035720": "다음카카오",
+    "010130": "고려아연",
+    "009540": "한국조선해양 현대조선해양",
+    "267250": "현대중공업지주 에이치디현대",
+    "267270": "두산인프라코어 현대두산인프라코어 현대건설기계",
+    "068270": "셀트리온헬스케어",
+    "006800": "미래에셋대우 대우증권",
+    "086790": "하나금융 하나은행",
+    "055550": "신한은행 신한금융",
+    "316140": "우리은행 우리금융",
+    "035900": "제이와이피 JYP엔터 JYP엔터테인먼트",
+    "041510": "에스엠엔터 SM엔터 에스엠엔터테인먼트 SM엔터테인먼트",
+    "122870": "와이지엔터 YG엔터 와이지엔터테인먼트",
+    "352820": "빅히트 방탄 하이브엔터",
+    "028260": "제일모직",
+    "018260": "삼성SDS",
+    "066570": "엘지전자",
+    "064350": "현대로템 로템",
+    "079550": "넥스원 LIG넥스원 엘아이지넥스원",
+}
+
+
+def _norm(x):
+    """비교용 이름: 공백·기호·회사 표기를 빼고 대문자로."""
+    x = re.sub(r"주식회사|\(주\)|㈜", "", str(x)).upper()
+    x = re.sub(r"우선주$", "우", re.sub(r"[\s·.,'\"()\-]", "", x))
+    return x
+
+
+ALIAS_CODE = {_norm(nm): code for code, names in ALIASES.items() for nm in names.split()}
+_listing = None
+
+
+def _local_stocks():
+    """저장소에 함께 둔 상장 종목 목록 [{code, name(거래소 정식 이름), market}]."""
+    global _listing
+    if _listing is None:
+        try:
+            with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "stocks.json"), encoding="utf-8") as f:
+                _listing = json.load(f)["items"]
+        except Exception as e:
+            print("[telegram] 종목 목록 읽기 실패:", e)
+            _listing = []
+    return _listing
+
+
+def _by_code(code):
+    for x in _local_stocks():
+        if x["code"] == code:
+            return {"code": code, "name": x["name"], "typeName": "코스피" if x["market"] == "KOSPI" else "코스닥"}
+    return {"code": code, "name": code, "typeName": ""}
+
+
+def _naver_search(query):
     q = urllib.parse.urlencode({"query": query, "target": "stock"})
     items = _get_json(f"{NAVER}/front-api/search/autoComplete?{q}")["result"]["items"]
     kr = [x for x in items if x.get("nationCode") == "KOR" and x.get("category") == "stock"]
-    key = query.replace(" ", "").upper()
-    # 이름이나 코드가 정확히 같은 종목을 맨 앞으로 (나머지는 검색 순서 유지)
-    kr.sort(key=lambda x: key not in (x["name"].replace(" ", "").upper(), x["code"].upper()))
     return kr, bool(items) and not kr
+
+
+def _similar(key, limit=5):
+    """오타 대비: 자모 단위로 비슷한 이름 순 [(비슷한 정도, 코드)]."""
+    jamo = unicodedata.normalize("NFD", key)
+    m = difflib.SequenceMatcher(None, autojunk=False)
+    m.set_seq2(jamo)
+    best = {}
+    names = [(_norm(x["name"]), x["code"]) for x in _local_stocks()] + list(ALIAS_CODE.items())
+    for nm, code in names:
+        m.set_seq1(unicodedata.normalize("NFD", nm))
+        if m.real_quick_ratio() > 0.6 and m.quick_ratio() > 0.6:
+            r = m.ratio()
+            if r > max(0.6, best.get(code, 0)):
+                best[code] = r
+    return sorted(((r, c) for c, r in best.items()), reverse=True)[:limit]
+
+
+def find_stock(query):
+    """종목명·코드 검색 → (후보 목록, 상태). 후보의 맨 앞이 답할 종목.
+
+    상태: "ok" 찾음 / "guess" 비슷한 이름으로 추정 / "suggest" 확신이 없어 후보만 / "overseas" 해외 종목 / "none"
+    순서: 별칭 → 거래소 정식 이름 → 네이버 검색 → 정식 이름의 일부 → 오타 추정
+    """
+    key = _norm(query)
+    if not key:
+        return [], "none"
+    if key in ALIAS_CODE:
+        return [_by_code(ALIAS_CODE[key])], "ok"
+    local = [(_norm(x["name"]), x["code"]) for x in _local_stocks()]
+    same = [c for nm, c in local if key in (nm, c)]
+    if same:
+        return [_by_code(same[0])], "ok"
+    kr, overseas, err = [], False, None
+    for q in dict.fromkeys((query, key)):       # 입력 그대로, 그다음 회사 표기·기호를 뺀 이름
+        try:
+            kr, overseas = _naver_search(q)
+        except Exception as e:                  # 네이버가 안 되더라도 저장된 목록으로 찾아본다
+            err = e
+        if kr:
+            kr.sort(key=lambda x: key not in (_norm(x["name"]), x["code"].upper()))
+            return kr, "ok"
+    if overseas:
+        return [], "overseas"
+    if len(key) >= 2:
+        part = sorted((len(nm), nm, c) for nm, c in local if key in nm)
+        if part:
+            return [_by_code(c) for _, _, c in part[:5]], "ok"
+    if len(key) >= 3:
+        near = _similar(key)
+        if near:
+            sure = near[0][0] >= 0.85 and (len(near) == 1 or near[0][0] - near[1][0] >= 0.03)
+            return [_by_code(c) for _, c in near], "guess" if sure else "suggest"
+    if err:
+        raise err
+    return [], "none"
 
 
 def _price_lines(x, today):
@@ -138,22 +270,30 @@ def _flow_lines(rows, today):
 def stock_text(query, now):
     """종목명/코드 → 현재가 + 수급 메시지."""
     try:
-        found, overseas = find_stock(query)
+        found, how = find_stock(query)
     except Exception as e:
         print("[telegram] 종목 검색 실패:", e)
         return "종목을 검색하지 못했어요. 잠시 후 다시 시도해 주세요."
-    if not found:
-        q = html.escape(query)
-        return (f"'{q}'은(는) 해외 종목이라 수급을 볼 수 없어요. 국내 종목만 조회할 수 있습니다." if overseas
-                else f"'{q}' 종목을 찾지 못했어요. 종목명이나 6자리 코드로 보내 주세요.\n예: 삼성전자, 005930")
+    q = html.escape(query)
+    if how == "overseas":
+        return f"'{q}'은(는) 해외 종목이라 수급을 볼 수 없어요. 국내 종목만 조회할 수 있습니다."
+    if how == "none":
+        return f"'{q}' 종목을 찾지 못했어요. 종목명이나 6자리 코드로 보내 주세요.\n예: 삼성전자, 005930"
+    if how == "suggest":
+        return (f"'{q}' 종목을 찾지 못했어요. 혹시 이 중에 있나요?\n"
+                + "\n".join(f"· {html.escape(o['name'])} (<code>{o['code']}</code>)" for o in found))
     s, today = found[0], now.strftime("%Y-%m-%d")
-    lines = [f"🔎 <b>{html.escape(s['name'])}</b>  {s['code']} · {s.get('typeName', '')}"]
+    name, price = s["name"], []
     try:
         x = _get_json(f"{NAVER_POLL}/api/realtime/domestic/stock/{s['code']}")["datas"][0]
-        lines += _price_lines(x, today)
+        name = x.get("stockName") or name       # 거래소 정식 이름 대신 증권 앱에서 보이는 이름으로
+        price = _price_lines(x, today)
     except Exception as e:
         print("[telegram] 종목 시세 실패:", e)
-        lines.append("현재가를 가져오지 못했어요.")
+        price = ["현재가를 가져오지 못했어요."]
+    lines = [f"🔎 <b>{html.escape(name)}</b>  {s['code']} · {s.get('typeName', '')}"] + price
+    if how == "guess":
+        lines.insert(0, f"<i>'{q}'와(과) 가장 비슷한 종목입니다</i>")
     lines.append("")
     try:
         rows = _get_json(f"{NAVER}/api/stock/{s['code']}/trend?pageSize=20&page=1")
@@ -161,7 +301,7 @@ def stock_text(query, now):
     except Exception as e:
         print("[telegram] 종목 수급 실패:", e)
         lines.append("수급 정보를 가져오지 못했어요.")
-    exact = query.replace(" ", "").upper() in (s["name"].replace(" ", "").upper(), s["code"].upper())
+    exact = _norm(query) in (_norm(s["name"]), s["code"].upper())
     if not exact and len(found) > 1:
         lines += ["", "다른 후보: " + ", ".join(html.escape(o["name"]) for o in found[1:5])]
     return "\n".join(lines)
